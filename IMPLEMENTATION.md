@@ -14,7 +14,7 @@ Before beginning Sprint 1, enforce these hard invariants in the repository root:
 
 ---
 
-## Sprint 1: Core PDM Vault & Architecture (Weeks 1-2)
+## Sprint 1: Core PDM Vault & Architecture (Weeks 1-2) — ✅ Completed
 **Goal:** Stand up the single-Worker Vite + Hono project, D1 database ledger, Better Auth, atomic multi-part commits, and content-addressed R2 uploads/downloads.
 
 * **Task 1.1: Database Schema, Auth & Locking (Use Carbon 4)**
@@ -36,19 +36,19 @@ Before beginning Sprint 1, enforce these hard invariants in the repository root:
 
 ---
 
-## Sprint 2: 3D Visualization & State Machine (Weeks 3-4)
+## Sprint 2: 3D Visualization & State Machine (Weeks 3-4) — ✅ Completed
 **Goal:** Bring the CAD files to life in the browser and automate print-readiness status.
 
 * **Task 2.1: State Derivation Engine (Use Carbon 4)**
-  * Write the API/domain logic to evaluate manifests and tag parts as `SYNCED`, `CAD_AHEAD`, or `MESH_ONLY`.
+  * Write the API/domain logic (`evaluatePartReadiness`, `evaluateManifestReadiness`) to evaluate manifests and tag parts as `SYNCED`, `CAD_AHEAD`, `MESH_ONLY`, or `EMPTY`.
   * Honour `requires_mesh === false` (auto-set on `.sldasm` or manually toggled on reference `.step` parts) by ignoring the mesh slot and resolving directly to `SYNCED` when `cad_hash` exists.
-  * Block `CAD_AHEAD` parts from print readiness and exclude `requires_mesh === false` parts from Print Pack mesh queues.
+  * Block `CAD_AHEAD` parts (`MISSING_MESH` / `STALE_MESH`) from print readiness and exclude `requires_mesh === false` parts (`NON_PRINTABLE_REFERENCE`) from Print Pack mesh queues.
 * **Task 2.2: R3F WebGL Viewer (Use Neon 4)**
-  * Build the persistent `<Canvas frameloop="demand">` component with explicit unmount resource disposal.
-  * Implement `STLLoader` and `ThreeMFLoader`.
-  * Calculate and display the bounding box (X, Y, Z mm) to catch unit/scaling errors.
+  * Build the persistent `<Canvas frameloop="demand">` component (`MeshViewer.tsx`) with explicit unmount and part-switch resource disposal (`disposeLoadedMesh` across geometries, materials, textures, and `MeshBVH` bounds trees).
+  * Implement `STLLoader` and `ThreeMFLoader` (`src/client/lib/mesh-loader.ts`).
+  * Calculate and display the bounding box (X, Y, Z mm) and automatic unit/scaling mismatch warnings (`detectMeshScaleWarning`) to catch meter/inch export errors.
 * **Task 2.3: Assembly ZIP Streaming (Use Neon 4)**
-  * Integrate `client-zip` so operators can download a verified Print Pack (all `requires_mesh === true` parts in `SYNCED` or `MESH_ONLY` state) as a `.zip` streamed directly from R2 presigned `GET` URLs without proxying through the Worker.
+  * Integrate `client-zip` (`src/client/lib/print-pack.ts` + `GET /api/projects/:projectId/print-pack`) so operators can download a verified Print Pack (all `requires_mesh === true` parts in `SYNCED` or `MESH_ONLY` state) as a `.zip` streamed directly from R2 presigned `GET` URLs without proxying through the Worker.
 * **Gate / Verification:**
   * Use Antigravity `/browser` to open the viewer. Verify `frameloop="demand"` keeps GPU usage at 0% when idle.
 

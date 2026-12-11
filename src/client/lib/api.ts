@@ -1,8 +1,12 @@
 import type {
   CreateProjectInput,
   CreateSnapshotCommitInput,
+  ManifestReadinessSummary,
   PartState,
   PresignUploadRequest,
+  PrintBlockReason,
+  PrintExclusionReason,
+  PrintPackResponse,
   UserRole,
 } from '@shared/schemas';
 
@@ -166,6 +170,8 @@ export interface PartDetail {
   isAssembly: boolean;
   state: PartState;
   printableInPack: boolean;
+  blockReason?: PrintBlockReason | null;
+  exclusionReason?: PrintExclusionReason | null;
   lock: PartLockInfo | null;
 }
 
@@ -174,6 +180,7 @@ export interface ProjectDetailResponse {
   activeSnapshot: SnapshotSummary | null;
   snapshots: SnapshotSummary[];
   parts: PartDetail[];
+  readiness?: ManifestReadinessSummary;
 }
 
 export interface PresignUploadItem {
@@ -307,6 +314,24 @@ export const api = {
     const query = snapshotId ? `?snapshotId=${encodeURIComponent(snapshotId)}` : '';
     return apiFetch<PartDownloadResponse>(
       `/api/projects/${encodeURIComponent(projectId)}/parts/${encodeURIComponent(partId)}/download/${slot}${query}`,
+    );
+  },
+
+  getPrintPack(
+    projectIdOrSlug: string,
+    options?: { snapshotId?: string; strict?: boolean },
+  ): Promise<PrintPackResponse> {
+    const params = new URLSearchParams();
+    if (options?.snapshotId) {
+      params.set('snapshotId', options.snapshotId);
+    }
+    if (options?.strict !== undefined) {
+      params.set('strict', options.strict ? 'true' : 'false');
+    }
+    const qs = params.toString();
+    const query = qs ? `?${qs}` : '';
+    return apiFetch<PrintPackResponse>(
+      `/api/projects/${encodeURIComponent(projectIdOrSlug)}/print-pack${query}`,
     );
   },
 

@@ -22,11 +22,42 @@ Git-for-CAD replaces generic file syncing with a **Two-Slot State Machine** and 
 ## Tech Stack
 Engineered for zero-maintenance, near-zero-cost single-Worker deployment:
 * **Frontend:** React 19, Vite, Tailwind CSS v4, shadcn/ui.
-* **3D Engine:** React Three Fiber (R3F), `three-mesh-bvh` (running in Web Workers).
-* **API & Static Edge Hosting:** Hono (TypeScript) + Cloudflare Workers Static Assets (same-origin SPA + `/api`, single `wrangler.toml`).
-* **Authentication:** Better Auth on Cloudflare D1 (Email/Password & GitHub OAuth).
-* **Database & Ledger:** Cloudflare D1 (SQLite) with Drizzle ORM.
-* **Blob Storage:** Cloudflare R2 via `aws4fetch` presigned URLs (files stream directly between browser and R2).
+* **3D Engine:** React Three Fiber (`@react-three/fiber` >= 9.8, `frameloop="demand"`), `@react-three/drei`, Three.js (`STLLoader` & `3MFLoader`), `three-mesh-bvh`.
+* **Client ZIP Streaming:** `client-zip` (streams verified printable meshes directly from R2 presigned `GET` URLs into a `.zip` archive in the browser).
+* **API & Static Edge Hosting:** Hono (TypeScript + Zod RPC) + Cloudflare Workers Static Assets (same-origin SPA + `/api/*`, single `wrangler.toml`).
+* **Authentication:** Better Auth on Cloudflare D1 (Email/Password & GitHub OAuth, with `admin` | `member` user roles).
+* **Database & Ledger:** Cloudflare D1 (SQLite) with Drizzle ORM, D1 Session Bookmarks (`x-d1-bookmark`), optimistic compare-and-swap locking (`meta.changes === 1`), and atomic `db.batch()` commits.
+* **Blob Storage:** Cloudflare R2 via `aws4fetch` presigned `PUT`/`GET` URLs (files stream directly between browser and R2 under `blobs/<sha256>`).
+
+## Shipped Features (Sprints 1 & 2)
+* **Content-Addressable PDM Vault:** Browser-side Web Crypto `SHA-256` hashing, R2 blob deduplication ledger, and immutable multi-part revision snapshots (`v1`, `v2`, …) with historical time-travel inspection.
+* **Non-Expiring Locks & Force-Unlock:** Optimistic CAS single- and multi-part check-outs that never auto-expire overnight, paired with explicit manual **Force-Unlock** (`expectedLockVersion` guarded).
+* **Manifest State Derivation Engine:** Evaluates every part into `SYNCED`, `CAD_AHEAD` (`MISSING_MESH` or `STALE_MESH`), `MESH_ONLY`, or `EMPTY`, automatically setting `requires_mesh = false` on `.sldasm` assemblies and allowing manual toggles for off-the-shelf reference `.step` parts.
+* **On-Demand WebGL 3D Mesh Inspector:** Persistent `<Canvas frameloop="demand">` viewer supporting `.stl` and `.3mf` meshes with `MeshBVH` bounds trees, `X × Y × Z mm` bounding-box inspection, automatic unit/scaling mismatch warnings (meters/inches vs. millimeters), wireframe/grid toggles, and explicit GPU resource disposal on part switch/unmount.
+* **Verified Print Pack `.zip` Streaming:** One-click assembly download (`GET /api/projects/:id/print-pack` + `client-zip`) that includes only verified `SYNCED` and `MESH_ONLY` printable meshes (`requires_mesh === true`), automatically withholding `CAD_AHEAD` parts and excluding non-printable assemblies/reference CAD without proxying binaries through the Worker.
+
+## Local Development & Verification
+
+1. **Install dependencies:**
+   ```bash
+   pnpm install
+   ```
+2. **Configure environment secrets:**
+   Copy `.dev.vars.example` to `.dev.vars` and set `BETTER_AUTH_SECRET` along with live Cloudflare R2 Dev bucket S3 credentials (`R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `R2_ACCESS_KEY_ID`, `R2_SECRET_ACCESS_KEY`).
+3. **Apply local D1 schema migrations:**
+   ```bash
+   pnpm run db:migrate:local
+   ```
+4. **Start the single-origin Vite + Cloudflare Worker dev server:**
+   ```bash
+   pnpm run dev
+   ```
+5. **Run tests, typechecks, and production build:**
+   ```bash
+   pnpm test
+   pnpm run typecheck
+   pnpm run build
+   ```
 
 ## License
 * **Apache 2.0** — see [LICENSE](LICENSE).

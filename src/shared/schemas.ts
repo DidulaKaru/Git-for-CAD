@@ -116,6 +116,227 @@ export function isPartPrintableInPack(input: {
   return state === 'SYNCED' || state === 'MESH_ONLY';
 }
 
+// --- Sprint 2: Manifest State Derivation Engine & Print Pack Contracts ---
+
+export type PrintBlockReason = 'MISSING_MESH' | 'STALE_MESH';
+export type PrintExclusionReason = 'NON_PRINTABLE_REFERENCE' | 'EMPTY_PART';
+
+export interface ManifestPartEvaluationInput {
+  id: string;
+  partSlug: string;
+  cadFilename: string | null;
+  meshFilename: string | null;
+  cadHash: string | null;
+  meshHash: string | null;
+  cadVersion: number | null;
+  meshVersion: number | null;
+  meshSizeBytes: number | null;
+  requiresMesh: boolean;
+}
+
+export interface EvaluatedPartReadiness {
+  partId: string;
+  partSlug: string;
+  cadFilename: string | null;
+  meshFilename: string | null;
+  resolvedMeshFilename: string | null;
+  state: PartState;
+  requiresMesh: boolean;
+  isAssembly: boolean;
+  printableInPack: boolean;
+  cadHash: string | null;
+  meshHash: string | null;
+  cadVersion: number | null;
+  meshVersion: number | null;
+  meshSizeBytes: number | null;
+  blockReason: PrintBlockReason | null;
+  exclusionReason: PrintExclusionReason | null;
+}
+
+export interface ManifestReadinessSummary {
+  isPrintReady: boolean;
+  totalParts: number;
+  printableCount: number;
+  syncedCount: number;
+  meshOnlyCount: number;
+  cadAheadCount: number;
+  excludedReferenceCount: number;
+  emptyCount: number;
+  totalPrintableBytes: number;
+}
+
+export interface ManifestReadinessReport extends ManifestReadinessSummary {
+  printableParts: EvaluatedPartReadiness[];
+  blockedParts: EvaluatedPartReadiness[];
+  excludedReferenceParts: EvaluatedPartReadiness[];
+  emptyParts: EvaluatedPartReadiness[];
+}
+
+/**
+ * Evaluates a single logical part's two-slot synchronization state and Print Pack eligibility.
+ * - Honours `requiresMesh === false` (.sldasm assemblies & reference .step CAD) by resolving
+ *   to `SYNCED` when `cadHash` exists and excluding from Print Pack queues.
+ * - Flags `CAD_AHEAD` parts with `MISSING_MESH` or `STALE_MESH` so they block print readiness.
+ * - Preserves exact canonical filenames on disk (Rule 4: never appends version numbers).
+ */
+export function evaluatePartReadiness(
+  part: ManifestPartEvaluationInput,
+): EvaluatedPartReadiness {
+  const state = derivePartState({
+    requiresMesh: part.requiresMesh,
+    cadHash: part.cadHash,
+    meshHash: part.meshHash,
+    cadVersion: part.cadVersion,
+    meshVersion: part.meshVersion,
+  });
+
+  const printableInPack = isPartPrintableInPack({
+    requiresMesh: part.requiresMesh,
+    cadHash: part.cadHash,
+    meshHash: part.meshHash,
+    cadVersion: part.cadVersion,
+    meshVersion: part.meshVersion,
+  });
+
+  const isAssembly = isSolidWorksAssembly(part.cadFilename ?? '');
+
+  let blockReason: PrintBlockReason | null = null;
+  let exclusionReason: PrintExclusionReason | null = null;
+
+  if (!part.requiresMesh) {
+    exclusionReason = 'NON_PRINTABLE_REFERENCE';
+  } else if (state === 'CAD_AHEAD') {
+    blockReason = part.meshHash ? 'STALE_MESH' : 'MISSING_MESH';
+  } else if (state === 'EMPTY') {
+    exclusionReason = 'EMPTY_PART';
+  }
+
+  const resolvedMeshFilename = printableInPack
+    ? (part.meshFilename ?? `${part.partSlug}.stl`)
+    : part.meshFilename;
+
+  return {
+    partId: part.id,
+    partSlug: part.partSlug,
+    cadFilename: part.cadFilename,
+    meshFilename: part.meshFilename,
+    resolvedMeshFilename,
+    state,
+    requiresMesh: part.requiresMesh,
+    isAssembly,
+    printableInPack,
+    cadHash: part.cadHash,
+    meshHash: part.meshHash,
+    cadVersion: part.cadVersion,
+    meshVersion: part.meshVersion,
+    meshSizeBytes: part.meshSizeBytes,
+    blockReason,
+    exclusionReason,
+  };
+}
+
+/**
+ * Evaluates an entire project snapshot manifest to derive print readiness,
+ * printable mesh queues, `CAD_AHEAD` drift blockers, and excluded reference CAD.
+ */
+export function evaluateManifestReadiness(
+  parts: ManifestPartEvaluationInput[],
+): ManifestReadinessReport {
+  const printableParts: EvaluatedPartReadiness[] = [];
+  const blockedParts: EvaluatedPartReadiness[] = [];
+  const excludedReferenceParts: EvaluatedPartReadiness[] = [];
+  const emptyParts: EvaluatedPartReadiness[] = [];
+
+  let syncedCount = 0;
+  let meshOnlyCount = 0;
+  let cadAheadCount = 0;
+  let totalPrintableBytes = 0;
+
+  for (const raw of parts) {
+    const evaluated = evaluatePartReadiness(raw);
+
+    if (evaluated.state === 'SYNCED') syncedCount++;
+    if (evaluated.state === 'MESH_ONLY') meshOnlyCount++;
+    if (evaluated.state === 'CAD_AHEAD') cadAheadCount++;
+
+    if (!evaluated.requiresMesh) {
+      excludedReferenceParts.push(evaluated);
+    } else if (evaluated.printableInPack) {
+      printableParts.push(evaluated);
+      totalPrintableBytes += evaluated.meshSizeBytes ?? 0;
+    } else if (evaluated.state === 'CAD_AHEAD') {
+      blockedParts.push(evaluated);
+    } else {
+      emptyParts.push(evaluated);
+    }
+  }
+
+  const isPrintReady = printableParts.length > 0 && blockedParts.length === 0;
+
+  return {
+    isPrintReady,
+    totalParts: parts.length,
+    printableCount: printableParts.length,
+    syncedCount,
+    meshOnlyCount,
+    cadAheadCount,
+    excludedReferenceCount: excludedReferenceParts.length,
+    emptyCount: emptyParts.length,
+    totalPrintableBytes,
+    printableParts,
+    blockedParts,
+    excludedReferenceParts,
+    emptyParts,
+  };
+}
+
+export const PrintPackQuerySchema = z.object({
+  snapshotId: z.string().optional(),
+  strict: z.enum(['true', 'false']).optional(),
+});
+
+export interface PrintPackFileEntry {
+  partId: string;
+  partSlug: string;
+  filename: string;
+  sha256: string;
+  sizeBytes: number | null;
+  state: 'SYNCED' | 'MESH_ONLY';
+  meshVersion: number | null;
+  downloadUrl: string;
+}
+
+export interface PrintPackBlockedItem {
+  partId: string;
+  partSlug: string;
+  cadFilename: string | null;
+  meshFilename: string | null;
+  cadVersion: number | null;
+  meshVersion: number | null;
+  reason: PrintBlockReason;
+}
+
+export interface PrintPackExcludedItem {
+  partId: string;
+  partSlug: string;
+  cadFilename: string | null;
+  isAssembly: boolean;
+  reason: PrintExclusionReason;
+}
+
+export interface PrintPackResponse {
+  projectId: string;
+  projectSlug: string;
+  snapshotId: string;
+  versionNumber: number;
+  archiveFilename: string;
+  isPrintReady: boolean;
+  totalPrintableBytes: number;
+  files: PrintPackFileEntry[];
+  blockedParts: PrintPackBlockedItem[];
+  excludedParts: PrintPackExcludedItem[];
+}
+
 // --- RPC Payload Schemas ---
 
 export const CreateProjectSchema = z.object({

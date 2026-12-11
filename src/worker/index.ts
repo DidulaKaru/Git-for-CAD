@@ -6,16 +6,19 @@ import {
   ConfirmBlobsRequestSchema,
   CreateProjectSchema,
   CreateSnapshotCommitSchema,
-  derivePartState,
+  evaluateManifestReadiness,
+  evaluatePartReadiness,
   ForceUnlockSchema,
   getFileExtension,
-  isPartPrintableInPack,
   isSolidWorksAssembly,
   isSolidWorksTempFile,
   LockAcquireSchema,
   LockReleaseSchema,
   PresignUploadRequestSchema,
+  PrintPackQuerySchema,
   ToggleRequiresMeshSchema,
+  type ManifestPartEvaluationInput,
+  type ManifestReadinessSummary,
 } from '@shared/schemas';
 import { authSessionMiddleware, createAuth, requireAuth } from './auth';
 import { commitProjectSnapshot, CommitValidationError } from './db/commits';
@@ -26,6 +29,7 @@ import {
   LockNotFoundError,
   releasePartLock,
 } from './db/locks';
+import { buildProjectPrintPack, PrintPackError } from './db/print-pack';
 import { d1SessionMiddleware } from './db/session';
 import {
   headBlobInR2,
@@ -138,6 +142,9 @@ const app = new Hono<AppEnv>()
     }
     if (err instanceof CommitValidationError) {
       return c.json({ error: err.message }, err.status);
+    }
+    if (err instanceof PrintPackError) {
+      return c.json(err.payload, err.status);
     }
     if (err instanceof R2NotConfiguredError) {
       return c.json({ error: err.message }, 503);
@@ -345,42 +352,53 @@ const app = new Hono<AppEnv>()
           ).results
         : [];
 
-      const parts = partRows.map((row) => {
-        const requiresMesh = Boolean(row.requires_mesh);
-        const cadFilename = row.cad_filename;
-        const meshFilename = row.mesh_filename;
-        const cadHash = row.cad_hash;
-        const meshHash = row.mesh_hash;
-        const cadVersion = row.cad_version;
-        const meshVersion = row.mesh_version;
+      const evaluationInputs: ManifestPartEvaluationInput[] = partRows.map((row) => ({
+        id: row.id,
+        partSlug: row.part_slug,
+        cadFilename: row.cad_filename,
+        meshFilename: row.mesh_filename,
+        cadHash: row.cad_hash,
+        meshHash: row.mesh_hash,
+        cadVersion: row.cad_version,
+        meshVersion: row.mesh_version,
+        meshSizeBytes: row.mesh_size_bytes ?? null,
+        requiresMesh: Boolean(row.requires_mesh),
+      }));
+
+      const report = evaluateManifestReadiness(evaluationInputs);
+      const readiness: ManifestReadinessSummary = {
+        isPrintReady: report.isPrintReady,
+        totalParts: report.totalParts,
+        printableCount: report.printableCount,
+        syncedCount: report.syncedCount,
+        meshOnlyCount: report.meshOnlyCount,
+        cadAheadCount: report.cadAheadCount,
+        excludedReferenceCount: report.excludedReferenceCount,
+        emptyCount: report.emptyCount,
+        totalPrintableBytes: report.totalPrintableBytes,
+      };
+
+      const parts = partRows.map((row, index) => {
+        const evaluated = evaluatePartReadiness(evaluationInputs[index]);
 
         return {
           id: row.id,
-          partSlug: row.part_slug,
-          cadFilename,
-          meshFilename,
-          cadHash,
-          cadVersion,
+          partSlug: evaluated.partSlug,
+          cadFilename: evaluated.cadFilename,
+          meshFilename: evaluated.meshFilename,
+          resolvedMeshFilename: evaluated.resolvedMeshFilename,
+          cadHash: evaluated.cadHash,
+          cadVersion: evaluated.cadVersion,
           cadSizeBytes: row.cad_size_bytes ?? null,
-          meshHash,
-          meshVersion,
-          meshSizeBytes: row.mesh_size_bytes ?? null,
-          requiresMesh,
-          isAssembly: isSolidWorksAssembly(cadFilename ?? ''),
-          state: derivePartState({
-            requiresMesh,
-            cadHash,
-            meshHash,
-            cadVersion,
-            meshVersion,
-          }),
-          printableInPack: isPartPrintableInPack({
-            requiresMesh,
-            cadHash,
-            meshHash,
-            cadVersion,
-            meshVersion,
-          }),
+          meshHash: evaluated.meshHash,
+          meshVersion: evaluated.meshVersion,
+          meshSizeBytes: evaluated.meshSizeBytes,
+          requiresMesh: evaluated.requiresMesh,
+          isAssembly: evaluated.isAssembly,
+          state: evaluated.state,
+          printableInPack: evaluated.printableInPack,
+          blockReason: evaluated.blockReason,
+          exclusionReason: evaluated.exclusionReason,
           lock: row.locked_by_id
             ? {
                 lockedById: row.locked_by_id,
@@ -430,7 +448,38 @@ const app = new Hono<AppEnv>()
         activeSnapshot,
         snapshots,
         parts,
+        readiness,
       });
+    },
+  )
+  .get(
+    '/api/projects/:projectId/print-pack',
+    requireAuth,
+    zValidator('query', PrintPackQuerySchema, (result, c) => {
+      if (!result.success) {
+        return c.json(formatZodError(result.error), 400);
+      }
+    }),
+    async (c) => {
+      const d1 = c.get('d1');
+      const project = await resolveProject(d1, c.req.param('projectId'));
+      if (!project) {
+        return c.json({ error: 'Project not found.' }, 404);
+      }
+
+      const query = c.req.valid('query');
+      const requestedSnapshotId = query.snapshotId?.trim() || null;
+      const strict = query.strict === 'true';
+
+      const printPack = await buildProjectPrintPack({
+        d1,
+        env: c.env,
+        project,
+        requestedSnapshotId,
+        strict,
+      });
+
+      return c.json(printPack, 200);
     },
   )
   .patch(

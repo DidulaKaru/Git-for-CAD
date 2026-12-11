@@ -2,14 +2,17 @@ import type { PartState } from '@shared/schemas';
 import {
   AlertTriangle,
   ArrowLeft,
+  Box,
   Boxes,
   CheckCircle2,
   Clock,
   Download,
+  FileArchive,
   FileBox,
   FileCode2,
   GitCommitHorizontal,
   History,
+  Loader2,
   Lock,
   LockOpen,
   Printer,
@@ -19,8 +22,9 @@ import {
   UploadCloud,
 } from 'lucide-react';
 import type * as React from 'react';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { MeshViewer } from '@/components/MeshViewer';
 import { UploadCommitDialog } from '@/components/UploadCommitDialog';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -47,6 +51,7 @@ import {
   type PartDetail,
   type ProjectDetailResponse,
 } from '@/lib/api';
+import { streamPrintPackZip, triggerBrowserZipDownload } from '@/lib/print-pack';
 import { cn, formatBytes, formatRelativeTime, shortHash } from '@/lib/utils';
 
 interface ProjectViewProps {
@@ -108,6 +113,10 @@ export function ProjectView({
   const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [forceUnlockTarget, setForceUnlockTarget] = useState<PartDetail | null>(null);
 
+  const [inspectedPartId, setInspectedPartId] = useState<string | null>(null);
+  const [printPackProgress, setPrintPackProgress] = useState<string | null>(null);
+  const viewerContainerRef = useRef<HTMLDivElement | null>(null);
+
   const loadProject = useCallback(
     async (snapshotId?: string) => {
       setLoading(true);
@@ -132,6 +141,7 @@ export function ProjectView({
   useEffect(() => {
     setSelectedSnapshotId(undefined);
     setSelectedPartIds([]);
+    setInspectedPartId(null);
   }, [projectIdOrSlug]);
 
   useEffect(() => {
@@ -146,12 +156,25 @@ export function ProjectView({
 
   const metrics = useMemo(() => {
     const parts = data?.parts ?? [];
-    const totalParts = parts.length;
-    const printableSynced = parts.filter((p) => p.printableInPack).length;
-    const cadAhead = parts.filter((p) => p.state === 'CAD_AHEAD').length;
+    const readiness = data?.readiness;
+    const totalParts = readiness?.totalParts ?? parts.length;
+    const printableSynced =
+      readiness?.printableCount ?? parts.filter((p) => p.printableInPack).length;
+    const cadAhead =
+      readiness?.cadAheadCount ?? parts.filter((p) => p.state === 'CAD_AHEAD').length;
     const activeLocks = parts.filter((p) => p.lock !== null).length;
-    return { totalParts, printableSynced, cadAhead, activeLocks };
+    const totalPrintableBytes =
+      readiness?.totalPrintableBytes ??
+      parts
+        .filter((p) => p.printableInPack)
+        .reduce((sum, p) => sum + (p.meshSizeBytes ?? 0), 0);
+    return { totalParts, printableSynced, cadAhead, activeLocks, totalPrintableBytes };
   }, [data]);
+
+  const inspectedPart = useMemo(() => {
+    if (!data || !inspectedPartId) return null;
+    return data.parts.find((p) => p.id === inspectedPartId && p.meshHash !== null) ?? null;
+  }, [data, inspectedPartId]);
 
   const selectableParts = useMemo(() => {
     if (!data || !isViewingHead) return [];
@@ -273,6 +296,65 @@ export function ProjectView({
       toast.error(msg);
     } finally {
       setDownloadingKey(null);
+    }
+  }
+
+  function handleInspectPartMesh(part: PartDetail): void {
+    if (!part.meshHash) return;
+    setInspectedPartId(part.id);
+    requestAnimationFrame(() => {
+      viewerContainerRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+    });
+  }
+
+  async function handleDownloadPrintPack(): Promise<void> {
+    if (!data || printPackProgress !== null) return;
+    setPrintPackProgress('Preparing Print Pack manifest...');
+    try {
+      const pack = await api.getPrintPack(data.project.id, {
+        snapshotId: data.activeSnapshot?.id,
+      });
+
+      const result = await streamPrintPackZip(pack, {
+        onProgress: ({ completedFiles, totalFiles, currentFilename }) => {
+          setPrintPackProgress(
+            `Zipping ${completedFiles}/${totalFiles}: ${currentFilename}...`,
+          );
+        },
+      });
+
+      triggerBrowserZipDownload(result.blob, result.archiveFilename);
+
+      toast.success(
+        `Downloaded ${result.archiveFilename} (${result.fileCount} printable ${
+          result.fileCount === 1 ? 'mesh' : 'meshes'
+        })`,
+      );
+
+      if (pack.blockedParts.length > 0) {
+        const slugs = pack.blockedParts
+          .slice(0, 4)
+          .map((item) => item.partSlug)
+          .join(', ');
+        const more =
+          pack.blockedParts.length > 4 ? ` (+${pack.blockedParts.length - 4} more)` : '';
+        toast.warning(
+          `Withheld ${pack.blockedParts.length} CAD_AHEAD ${
+            pack.blockedParts.length === 1 ? 'part' : 'parts'
+          } with outdated or missing meshes: ${slugs}${more}`,
+        );
+      }
+    } catch (err) {
+      const msg =
+        err instanceof ApiError || err instanceof Error
+          ? err.message
+          : 'Failed to stream Print Pack (.zip) from Cloudflare R2.';
+      toast.error(msg);
+    } finally {
+      setPrintPackProgress(null);
     }
   }
 
@@ -431,6 +513,54 @@ export function ProjectView({
               <span>
                 <Button
                   type="button"
+                  variant="secondary"
+                  disabled={
+                    !r2Configured ||
+                    metrics.printableSynced === 0 ||
+                    printPackProgress !== null
+                  }
+                  onClick={() => void handleDownloadPrintPack()}
+                >
+                  {printPackProgress !== null ? (
+                    <>
+                      <Loader2 className="h-4 w-4 animate-spin text-emerald-400" />
+                      <span className="font-mono text-xs">{printPackProgress}</span>
+                    </>
+                  ) : (
+                    <>
+                      <FileArchive className="h-4 w-4 text-emerald-400" />
+                      Download Print Pack (.zip)
+                    </>
+                  )}
+                </Button>
+              </span>
+            </TooltipTrigger>
+            <TooltipContent>
+              {!r2Configured
+                ? 'Configure Cloudflare R2 presigned URL credentials to stream Print Pack archives.'
+                : metrics.printableSynced === 0
+                  ? metrics.cadAhead > 0
+                    ? 'No synced printable meshes available — all printable parts are currently CAD_AHEAD.'
+                    : 'No synced printable meshes (.stl / .3mf) committed in this snapshot yet.'
+                  : metrics.cadAhead > 0
+                    ? `Streams ${metrics.printableSynced} synced printable ${
+                        metrics.printableSynced === 1 ? 'mesh' : 'meshes'
+                      } (${formatBytes(metrics.totalPrintableBytes)}) directly from R2; ${
+                        metrics.cadAhead
+                      } CAD_AHEAD ${
+                        metrics.cadAhead === 1 ? 'part' : 'parts'
+                      } will be withheld.`
+                    : `Stream ${metrics.printableSynced} synced printable ${
+                        metrics.printableSynced === 1 ? 'mesh' : 'meshes'
+                      } (${formatBytes(metrics.totalPrintableBytes)}) directly from R2 into a flat .zip`}
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <span>
+                <Button
+                  type="button"
                   disabled={!isViewingHead}
                   onClick={() => setUploadDialogOpen(true)}
                 >
@@ -566,6 +696,18 @@ export function ProjectView({
         </div>
       )}
 
+      {/* Persistent Demand-Framed 3D Mesh Inspector Panel */}
+      {inspectedPart && (
+        <div ref={viewerContainerRef}>
+          <MeshViewer
+            projectId={project.id}
+            snapshotId={activeSnapshot?.id}
+            part={inspectedPart}
+            onClose={() => setInspectedPartId(null)}
+          />
+        </div>
+      )}
+
       {/* Parts Manifest Table / List */}
       {parts.length === 0 ? (
         <Card className="border-dashed border-zinc-800 bg-zinc-900/30">
@@ -612,6 +754,7 @@ export function ProjectView({
                     : part.state === 'CAD_AHEAD'
                       ? 'border-amber-500/30'
                       : 'border-zinc-800/80',
+                  inspectedPart?.id === part.id && 'ring-1 ring-emerald-500/40',
                 )}
               >
                 <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
@@ -653,7 +796,9 @@ export function ProjectView({
 
                       {part.state === 'CAD_AHEAD' && (
                         <p className="text-[11px] font-medium text-amber-400">
-                          Mesh outdated — excluded from Print Pack
+                          {part.blockReason === 'MISSING_MESH' || !part.meshHash
+                            ? 'Missing printable mesh — excluded from Print Pack'
+                            : 'Mesh outdated — excluded from Print Pack'}
                         </p>
                       )}
                     </div>
@@ -734,16 +879,34 @@ export function ProjectView({
                       </div>
 
                       {part.meshHash && (
-                        <Button
-                          type="button"
-                          size="xs"
-                          variant="outline"
-                          disabled={downloadingKey === `${part.id}:mesh`}
-                          onClick={() => void handleDownloadSlot(part, 'mesh')}
-                          title={`Download ${part.meshFilename ?? 'Mesh file'}`}
-                        >
-                          <Download className="h-3.5 w-3.5" />
-                        </Button>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant={inspectedPart?.id === part.id ? 'secondary' : 'outline'}
+                            className={cn(
+                              inspectedPart?.id === part.id &&
+                                'border-emerald-500/40 text-emerald-300',
+                            )}
+                            onClick={() => handleInspectPartMesh(part)}
+                            title={`Inspect ${part.meshFilename ?? part.partSlug} in 3D WebGL viewer`}
+                          >
+                            <Box className="h-3.5 w-3.5 text-emerald-400" />
+                            <span>
+                              {inspectedPart?.id === part.id ? 'Inspecting' : 'Inspect 3D'}
+                            </span>
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            disabled={downloadingKey === `${part.id}:mesh`}
+                            onClick={() => void handleDownloadSlot(part, 'mesh')}
+                            title={`Download ${part.meshFilename ?? 'Mesh file'}`}
+                          >
+                            <Download className="h-3.5 w-3.5" />
+                          </Button>
+                        </div>
                       )}
                     </div>
                   </div>
