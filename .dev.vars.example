@@ -1,0 +1,15 @@
+# Better Auth configuration
+BETTER_AUTH_SECRET=replace-with-a-32-char-high-entropy-secret-key
+BETTER_AUTH_URL=http://localhost:5173
+
+# Optional GitHub OAuth credentials
+GITHUB_CLIENT_ID=
+GITHUB_CLIENT_SECRET=
+
+# Live Cloudflare R2 Dev Bucket credentials (required for aws4fetch presigned PUT/GET URLs)
+R2_ACCOUNT_ID=your_cloudflare_account_id
+R2_BUCKET_NAME=git-for-cad-dev
+R2_ACCESS_KEY_ID=your_r2_s3_access_key_id
+R2_SECRET_ACCESS_KEY=your_r2_s3_secret_access_key
+# Optional custom R2 S3 endpoint override (defaults to https://<R2_ACCOUNT_ID>.r2.cloudflarestorage.com)
+R2_ENDPOINT=
