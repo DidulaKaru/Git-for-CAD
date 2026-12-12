@@ -11,6 +11,7 @@ import {
   FileBox,
   FileCode2,
   GitCommitHorizontal,
+  GitCompareArrows,
   History,
   Loader2,
   Lock,
@@ -24,6 +25,7 @@ import {
 import type * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
+import { DiffViewer } from '@/components/DiffViewer';
 import { MeshViewer } from '@/components/MeshViewer';
 import { UploadCommitDialog } from '@/components/UploadCommitDialog';
 import { Badge } from '@/components/ui/badge';
@@ -114,6 +116,7 @@ export function ProjectView({
   const [forceUnlockTarget, setForceUnlockTarget] = useState<PartDetail | null>(null);
 
   const [inspectedPartId, setInspectedPartId] = useState<string | null>(null);
+  const [diffPartId, setDiffPartId] = useState<string | null>(null);
   const [printPackProgress, setPrintPackProgress] = useState<string | null>(null);
   const viewerContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -142,6 +145,7 @@ export function ProjectView({
     setSelectedSnapshotId(undefined);
     setSelectedPartIds([]);
     setInspectedPartId(null);
+    setDiffPartId(null);
   }, [projectIdOrSlug]);
 
   useEffect(() => {
@@ -175,6 +179,11 @@ export function ProjectView({
     if (!data || !inspectedPartId) return null;
     return data.parts.find((p) => p.id === inspectedPartId && p.meshHash !== null) ?? null;
   }, [data, inspectedPartId]);
+
+  const diffPart = useMemo(() => {
+    if (!data || !diffPartId) return null;
+    return data.parts.find((p) => p.id === diffPartId && p.meshHash !== null) ?? null;
+  }, [data, diffPartId]);
 
   const selectableParts = useMemo(() => {
     if (!data || !isViewingHead) return [];
@@ -301,7 +310,20 @@ export function ProjectView({
 
   function handleInspectPartMesh(part: PartDetail): void {
     if (!part.meshHash) return;
+    setDiffPartId(null);
     setInspectedPartId(part.id);
+    requestAnimationFrame(() => {
+      viewerContainerRef.current?.scrollIntoView({
+        behavior: 'smooth',
+        block: 'nearest',
+      });
+    });
+  }
+
+  function handleOpenPartDiff(part: PartDetail): void {
+    if (!part.meshHash) return;
+    setInspectedPartId(null);
+    setDiffPartId(part.id);
     requestAnimationFrame(() => {
       viewerContainerRef.current?.scrollIntoView({
         behavior: 'smooth',
@@ -696,8 +718,17 @@ export function ProjectView({
         </div>
       )}
 
-      {/* Persistent Demand-Framed 3D Mesh Inspector Panel */}
-      {inspectedPart && (
+      {/* Persistent Demand-Framed 3D Viewport Panel (Single WebGL Context: Diff OR Inspector) */}
+      {diffPart ? (
+        <div ref={viewerContainerRef}>
+          <DiffViewer
+            projectId={project.id}
+            activeSnapshotId={activeSnapshot?.id}
+            part={diffPart}
+            onClose={() => setDiffPartId(null)}
+          />
+        </div>
+      ) : inspectedPart ? (
         <div ref={viewerContainerRef}>
           <MeshViewer
             projectId={project.id}
@@ -706,7 +737,7 @@ export function ProjectView({
             onClose={() => setInspectedPartId(null)}
           />
         </div>
-      )}
+      ) : null}
 
       {/* Parts Manifest Table / List */}
       {parts.length === 0 ? (
@@ -754,7 +785,8 @@ export function ProjectView({
                     : part.state === 'CAD_AHEAD'
                       ? 'border-amber-500/30'
                       : 'border-zinc-800/80',
-                  inspectedPart?.id === part.id && 'ring-1 ring-emerald-500/40',
+                  (inspectedPart?.id === part.id || diffPart?.id === part.id) &&
+                    'ring-1 ring-emerald-500/40',
                 )}
               >
                 <div className="flex flex-col gap-4 xl:flex-row xl:items-center xl:justify-between">
@@ -896,6 +928,31 @@ export function ProjectView({
                               {inspectedPart?.id === part.id ? 'Inspecting' : 'Inspect 3D'}
                             </span>
                           </Button>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant={diffPart?.id === part.id ? 'secondary' : 'outline'}
+                                  disabled={snapshots.length < 2}
+                                  className={cn(
+                                    diffPart?.id === part.id &&
+                                      'border-emerald-500/40 text-emerald-300',
+                                  )}
+                                  onClick={() => handleOpenPartDiff(part)}
+                                >
+                                  <GitCompareArrows className="h-3.5 w-3.5 text-emerald-400" />
+                                  <span>3D Diff</span>
+                                </Button>
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {snapshots.length < 2
+                                ? 'Commit at least 2 snapshots (v1 → v2) to compare 3D mesh revisions.'
+                                : `Compare ${part.meshFilename ?? part.partSlug} 3D geometry across snapshots`}
+                            </TooltipContent>
+                          </Tooltip>
                           <Button
                             type="button"
                             size="xs"

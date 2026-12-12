@@ -2,6 +2,8 @@ import type {
   CreateProjectInput,
   CreateSnapshotCommitInput,
   ManifestReadinessSummary,
+  MeshDiffUrlsResponse,
+  PartRevisionsResponse,
   PartState,
   PresignUploadRequest,
   PrintBlockReason,
@@ -332,6 +334,30 @@ export const api = {
     const query = qs ? `?${qs}` : '';
     return apiFetch<PrintPackResponse>(
       `/api/projects/${encodeURIComponent(projectIdOrSlug)}/print-pack${query}`,
+    );
+  },
+
+  getPartRevisions(
+    projectIdOrSlug: string,
+    partId: string,
+    signal?: AbortSignal,
+  ): Promise<PartRevisionsResponse> {
+    return apiFetch<PartRevisionsResponse>(
+      `/api/projects/${encodeURIComponent(projectIdOrSlug)}/parts/${encodeURIComponent(partId)}/revisions`,
+      signal ? { signal } : undefined,
+    );
+  },
+
+  getPartMeshDiffUrls(
+    projectIdOrSlug: string,
+    partId: string,
+    baseSnapshotId: string,
+    targetSnapshotId: string,
+    signal?: AbortSignal,
+  ): Promise<MeshDiffUrlsResponse> {
+    return apiFetch<MeshDiffUrlsResponse>(
+      `/api/projects/${encodeURIComponent(projectIdOrSlug)}/parts/${encodeURIComponent(partId)}/mesh-diff?baseSnapshotId=${encodeURIComponent(baseSnapshotId)}&targetSnapshotId=${encodeURIComponent(targetSnapshotId)}`,
+      signal ? { signal } : undefined,
     );
   },
 

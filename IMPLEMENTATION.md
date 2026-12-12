@@ -54,17 +54,17 @@ Before beginning Sprint 1, enforce these hard invariants in the repository root:
 
 ---
 
-## Sprint 3: The Geometric Diff Engine (Weeks 5-6)
+## Sprint 3: The Geometric Diff Engine (Weeks 5-6) — ✅ Completed
 **Goal:** Implement the killer feature—visualizing exact changes between revisions without a SolidWorks license.
 
 * **Task 3.1: Web Worker Diff Architecture (Use Carbon 4)**
-  * Create a Web Worker to offload heavy mesh processing from the UI thread.
-  * Implement `BufferGeometryUtils.mergeVertices()` to optimize the STL triangle soup.
-  * Build `three-mesh-bvh` BVH trees over the baseline and target meshes.
+  * Create a dedicated Web Worker (`src/client/workers/diff.worker.ts` + `src/client/lib/diff-worker-client.ts`) and part revision/presign endpoints (`GET /api/projects/:projectId/parts/:partId/revisions` & `GET /api/projects/:projectId/parts/:partId/mesh-diff` in `src/worker/db/mesh-diff.ts`) to stream baseline/target meshes directly from R2 and offload heavy geometry processing from the UI thread.
+  * Implement `BufferGeometryUtils.mergeVertices()` (`src/client/lib/diff-engine.ts`) to weld STL/3MF triangle soup into compact indexed vertex buffers.
+  * Build `three-mesh-bvh` (`MeshBVH`) acceleration trees over the welded baseline and target meshes.
 * **Task 3.2: Distance Querying & Heatmaps (Use Carbon 4)**
-  * Execute bidirectional `closestPointToPoint` signed-distance queries.
-  * Generate `Float32Array` vertex color maps (green for added, red for removed, grey for unchanged).
-  * Use Transferable Objects to pass buffers back to React without freezing the browser.
+  * Execute allocation-free bidirectional `closestPointToPoint` signed-distance queries between baseline (`vA`) and target (`vB`).
+  * Generate `Float32Array` vertex color maps (**Green** for added material, **Red** for recessed cut walls + z-fighting-free ghosted `vA` removed-volume overlay, **Grey** for unchanged surfaces within adjustable millimeter tolerance) and interactive `<Canvas frameloop="demand">` rendering (`src/client/components/DiffViewer.tsx`) with explicit worker termination and GPU resource disposal.
+  * Use zero-copy Transferable Objects (`collectDiffTransferables`) to pass typed array `ArrayBuffer`s into and out of the Web Worker without freezing the browser.
 * **Gate / Verification:**
   * Upload `v1.stl` and a modified `v2.stl`. Verify the visual diff renders accurately in under 3 seconds for a 500k triangle mesh.
 

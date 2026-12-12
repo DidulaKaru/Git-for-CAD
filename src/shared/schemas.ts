@@ -337,6 +337,68 @@ export interface PrintPackResponse {
   excludedParts: PrintPackExcludedItem[];
 }
 
+// --- Sprint 3: Geometric Diff Engine & Part Revision History Contracts ---
+
+export const MeshDiffQuerySchema = z.object({
+  baseSnapshotId: z.string().trim().min(1, 'baseSnapshotId is required'),
+  targetSnapshotId: z.string().trim().min(1, 'targetSnapshotId is required'),
+});
+
+export interface PartRevisionEntry {
+  snapshotId: string;
+  versionNumber: number;
+  message: string;
+  authorId: string;
+  authorName: string;
+  createdAt: string;
+  cadHash: string | null;
+  cadFilename: string | null;
+  cadVersion: number | null;
+  meshHash: string | null;
+  meshFilename: string | null;
+  meshVersion: number | null;
+  meshSizeBytes: number | null;
+  requiresMesh: boolean;
+  state: PartState;
+  hasMesh: boolean;
+  meshUpdatedInSnapshot: boolean;
+}
+
+export interface PartRevisionsResponse {
+  projectId: string;
+  projectSlug: string;
+  partId: string;
+  partSlug: string;
+  distinctMeshCount: number;
+  recommendedDiffPair: {
+    baseSnapshotId: string;
+    targetSnapshotId: string;
+  } | null;
+  revisions: PartRevisionEntry[];
+}
+
+export interface MeshDiffSlotDescriptor {
+  snapshotId: string;
+  versionNumber: number;
+  message: string;
+  createdAt: string;
+  sha256: string;
+  filename: string;
+  sizeBytes: number | null;
+  meshVersion: number | null;
+  downloadUrl: string;
+}
+
+export interface MeshDiffUrlsResponse {
+  projectId: string;
+  projectSlug: string;
+  partId: string;
+  partSlug: string;
+  identicalHashes: boolean;
+  baseline: MeshDiffSlotDescriptor;
+  target: MeshDiffSlotDescriptor;
+}
+
 // --- RPC Payload Schemas ---
 
 export const CreateProjectSchema = z.object({

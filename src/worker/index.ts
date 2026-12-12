@@ -14,6 +14,7 @@ import {
   isSolidWorksTempFile,
   LockAcquireSchema,
   LockReleaseSchema,
+  MeshDiffQuerySchema,
   PresignUploadRequestSchema,
   PrintPackQuerySchema,
   ToggleRequiresMeshSchema,
@@ -29,6 +30,7 @@ import {
   LockNotFoundError,
   releasePartLock,
 } from './db/locks';
+import { buildPartMeshDiffUrls, getPartRevisions, MeshDiffError } from './db/mesh-diff';
 import { buildProjectPrintPack, PrintPackError } from './db/print-pack';
 import { d1SessionMiddleware } from './db/session';
 import {
@@ -144,6 +146,9 @@ const app = new Hono<AppEnv>()
       return c.json({ error: err.message }, err.status);
     }
     if (err instanceof PrintPackError) {
+      return c.json(err.payload, err.status);
+    }
+    if (err instanceof MeshDiffError) {
       return c.json(err.payload, err.status);
     }
     if (err instanceof R2NotConfiguredError) {
@@ -480,6 +485,50 @@ const app = new Hono<AppEnv>()
       });
 
       return c.json(printPack, 200);
+    },
+  )
+  .get('/api/projects/:projectId/parts/:partId/revisions', requireAuth, async (c) => {
+    const d1 = c.get('d1');
+    const project = await resolveProject(d1, c.req.param('projectId'));
+    if (!project) {
+      return c.json({ error: 'Project not found.' }, 404);
+    }
+
+    const revisions = await getPartRevisions({
+      d1,
+      project,
+      partId: c.req.param('partId'),
+    });
+
+    return c.json(revisions, 200);
+  })
+  .get(
+    '/api/projects/:projectId/parts/:partId/mesh-diff',
+    requireAuth,
+    zValidator('query', MeshDiffQuerySchema, (result, c) => {
+      if (!result.success) {
+        return c.json(formatZodError(result.error), 400);
+      }
+    }),
+    async (c) => {
+      const d1 = c.get('d1');
+      const project = await resolveProject(d1, c.req.param('projectId'));
+      if (!project) {
+        return c.json({ error: 'Project not found.' }, 404);
+      }
+
+      const { baseSnapshotId, targetSnapshotId } = c.req.valid('query');
+
+      const diffUrls = await buildPartMeshDiffUrls({
+        d1,
+        env: c.env,
+        project,
+        partId: c.req.param('partId'),
+        baseSnapshotId,
+        targetSnapshotId,
+      });
+
+      return c.json(diffUrls, 200);
     },
   )
   .patch(
