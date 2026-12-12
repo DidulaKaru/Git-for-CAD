@@ -12,5 +12,7 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts', 'src/**/*.test.ts'],
     environment: 'node',
+    // Prevent concurrent CPU-heavy Better Auth scrypt workers from starving the 500k-triangle BVH diff benchmark
+    fileParallelism: false,
   },
 });

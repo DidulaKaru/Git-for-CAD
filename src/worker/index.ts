@@ -17,12 +17,21 @@ import {
   MeshDiffQuerySchema,
   PresignUploadRequestSchema,
   PrintPackQuerySchema,
+  SyncDeltaPlanRequestSchema,
+  SyncManifestQuerySchema,
+  SyncPresignPullRequestSchema,
   ToggleRequiresMeshSchema,
   type ManifestPartEvaluationInput,
   type ManifestReadinessSummary,
 } from '@shared/schemas';
 import { authSessionMiddleware, createAuth, requireAuth } from './auth';
 import { commitProjectSnapshot, CommitValidationError } from './db/commits';
+import {
+  computeProjectSyncDeltaPlan,
+  getProjectSyncManifest,
+  LocalSyncError,
+  presignProjectSyncPull,
+} from './db/local-sync';
 import {
   acquirePartLocks,
   forceUnlockPart,
@@ -149,6 +158,9 @@ const app = new Hono<AppEnv>()
       return c.json(err.payload, err.status);
     }
     if (err instanceof MeshDiffError) {
+      return c.json(err.payload, err.status);
+    }
+    if (err instanceof LocalSyncError) {
       return c.json(err.payload, err.status);
     }
     if (err instanceof R2NotConfiguredError) {
@@ -967,6 +979,85 @@ const app = new Hono<AppEnv>()
       });
 
       return c.json({ commit }, 201);
+    },
+  )
+  .get(
+    '/api/projects/:projectId/sync/manifest',
+    requireAuth,
+    zValidator('query', SyncManifestQuerySchema, (result, c) => {
+      if (!result.success) {
+        return c.json(formatZodError(result.error), 400);
+      }
+    }),
+    async (c) => {
+      const d1 = c.get('d1');
+      const project = await resolveProject(d1, c.req.param('projectId'));
+      if (!project) {
+        return c.json({ error: 'Project not found.' }, 404);
+      }
+
+      const requestedSnapshotId = c.req.valid('query').snapshotId?.trim() || null;
+      const manifest = await getProjectSyncManifest({
+        d1,
+        project,
+        requestedSnapshotId,
+      });
+
+      return c.json(manifest, 200);
+    },
+  )
+  .post(
+    '/api/projects/:projectId/sync/delta-plan',
+    requireAuth,
+    zValidator('json', SyncDeltaPlanRequestSchema, (result, c) => {
+      if (!result.success) {
+        return c.json(formatZodError(result.error), 400);
+      }
+    }),
+    async (c) => {
+      const d1 = c.get('d1');
+      const project = await resolveProject(d1, c.req.param('projectId'));
+      if (!project) {
+        return c.json({ error: 'Project not found.' }, 404);
+      }
+
+      const user = requireCurrentUser(c.get('user'));
+      const input = c.req.valid('json');
+
+      const deltaPlan = await computeProjectSyncDeltaPlan({
+        d1,
+        project,
+        currentUserId: user.id,
+        input,
+      });
+
+      return c.json(deltaPlan, 200);
+    },
+  )
+  .post(
+    '/api/projects/:projectId/sync/presign-pull',
+    requireAuth,
+    zValidator('json', SyncPresignPullRequestSchema, (result, c) => {
+      if (!result.success) {
+        return c.json(formatZodError(result.error), 400);
+      }
+    }),
+    async (c) => {
+      const d1 = c.get('d1');
+      const project = await resolveProject(d1, c.req.param('projectId'));
+      if (!project) {
+        return c.json({ error: 'Project not found.' }, 404);
+      }
+
+      const input = c.req.valid('json');
+      const presignedPull = await presignProjectSyncPull({
+        d1,
+        env: c.env,
+        project,
+        input,
+      });
+
+      return c.json(presignedPull, 200);
     },
   )
   .all('/api/*', (c) => {

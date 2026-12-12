@@ -70,16 +70,16 @@ Before beginning Sprint 1, enforce these hard invariants in the repository root:
 
 ---
 
-## Sprint 4: Zero-Install Local Sync (Weeks 7-8)
+## Sprint 4: Zero-Install Local Sync (Weeks 7-8) — ✅ Completed
 **Goal:** Eliminate manual drag-and-drop for CAD designers.
 
 * **Task 4.1: File System Access API (Use Neon 4)**
-  * Implement Chrome/Edge `showDirectoryPicker()` to link a project to a local Windows folder.
-  * Set up `FileSystemObserver` (with a lightweight `FileSystemDirectoryHandle` metadata polling fallback where needed) to detect local `Ctrl+S` saves.
+  * Implement Chrome/Edge `showDirectoryPicker()` (`src/client/lib/local-fs.ts` + `src/client/components/LocalSyncPanel.tsx`) to link a project to a local Windows folder with read/write permission validation.
+  * Set up `FileSystemObserver` paired with a lightweight `FileSystemDirectoryHandle` `(name, size, lastModified)` metadata polling fallback and debounced `Ctrl+S` stabilization to detect local saves cleanly.
 * **Task 4.2: SolidWorks Noise Filtering (Use Carbon 4)**
-  * Write ignore logic to actively filter out `~$*.sldprt` / `~$*.sldasm` lock files and irrelevant thumbnail updates.
+  * Write shared & watcher ignore logic (`classifySyncNoiseFile`, `classifyLocalDirectoryEntry` in `src/shared/schemas.ts` + two-tier `(size, lastModified) -> sha256` hash cache in `local-fs.ts`) to actively filter out `~$*.sldprt` / `~$*.sldasm` lock files, SolidWorks backup/journal files, `Thumbs.db`/preview thumbnail sidecars, transient 0-byte mid-save truncations, and no-op timestamp touches whose `SHA-256` matches `HEAD`.
 * **Task 4.3: Sync Push/Pull (Use Neon 4)**
-  * Map local files to the active project manifest (`1:1` canonical filenames, auto-marking `.sldasm` as `requires_mesh = false`).
-  * Enable multi-part atomic sync push (only uploading modified SHA-256 hashes) and pull (downloading missing blobs to their exact canonical filenames on disk).
+  * Map local files to the active project manifest (`1:1` canonical filenames with cardinality conflict detection, auto-marking `.sldasm` as `requires_mesh = false`) across both client reconciliation (`src/client/lib/local-sync.ts`) and Worker endpoints (`GET /api/projects/:projectId/sync/manifest`, `POST /api/projects/:projectId/sync/delta-plan`, and `POST /api/projects/:projectId/sync/presign-pull` in `src/worker/db/local-sync.ts`).
+  * Enable multi-part atomic sync push (only uploading modified `SHA-256` hashes to R2 before committing an atomic `db.batch()` snapshot) and sync pull (streaming missing blobs directly from R2 presigned `GET` URLs to their exact canonical filenames on disk).
 * **Gate / Verification:**
-  * E2E Playwright test simulating local file changes and verifying the API correctly identifies and commits the delta.
+  * Vitest unit/integration suites + E2E Playwright test (`pnpm run test:e2e`) simulating local file changes, SolidWorks `~$*` lock noise, Sync Push delta commits, and canonical Sync Pull downloads.

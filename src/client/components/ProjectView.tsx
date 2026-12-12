@@ -26,6 +26,7 @@ import type * as React from 'react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import { DiffViewer } from '@/components/DiffViewer';
+import { LocalSyncPanel } from '@/components/LocalSyncPanel';
 import { MeshViewer } from '@/components/MeshViewer';
 import { UploadCommitDialog } from '@/components/UploadCommitDialog';
 import { Badge } from '@/components/ui/badge';
@@ -646,6 +647,18 @@ export function ProjectView({
           accent={metrics.activeLocks > 0 ? 'sky' : undefined}
         />
       </div>
+
+      {/* Zero-Install Local Directory Sync & Live Ctrl+S Watcher */}
+      <LocalSyncPanel
+        projectId={project.id}
+        projectSlug={project.slug}
+        nextVersionNumber={nextVersionNumber}
+        remoteParts={parts}
+        currentUserId={currentUser.id}
+        r2Configured={r2Configured}
+        isViewingHead={isViewingHead}
+        onSyncCompleted={() => loadProject(selectedSnapshotId)}
+      />
 
       {/* Snapshot History Quick Strip */}
       {snapshots.length > 1 && (

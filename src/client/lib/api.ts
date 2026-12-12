@@ -9,6 +9,11 @@ import type {
   PrintBlockReason,
   PrintExclusionReason,
   PrintPackResponse,
+  SyncDeltaPlanRequest,
+  SyncDeltaPlanResponse,
+  SyncManifestResponse,
+  SyncPresignPullRequest,
+  SyncPresignPullResponse,
   UserRole,
 } from '@shared/schemas';
 
@@ -367,6 +372,42 @@ export const api = {
   ): Promise<CommitSnapshotResponse> {
     return apiFetch<CommitSnapshotResponse>(
       `/api/projects/${encodeURIComponent(projectId)}/commits`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  getSyncManifest(
+    projectIdOrSlug: string,
+    snapshotId?: string,
+  ): Promise<SyncManifestResponse> {
+    const query = snapshotId ? `?snapshotId=${encodeURIComponent(snapshotId)}` : '';
+    return apiFetch<SyncManifestResponse>(
+      `/api/projects/${encodeURIComponent(projectIdOrSlug)}/sync/manifest${query}`,
+    );
+  },
+
+  computeSyncDeltaPlan(
+    projectIdOrSlug: string,
+    input: SyncDeltaPlanRequest,
+  ): Promise<SyncDeltaPlanResponse> {
+    return apiFetch<SyncDeltaPlanResponse>(
+      `/api/projects/${encodeURIComponent(projectIdOrSlug)}/sync/delta-plan`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+    );
+  },
+
+  presignSyncPull(
+    projectIdOrSlug: string,
+    input: SyncPresignPullRequest = {},
+  ): Promise<SyncPresignPullResponse> {
+    return apiFetch<SyncPresignPullResponse>(
+      `/api/projects/${encodeURIComponent(projectIdOrSlug)}/sync/presign-pull`,
       {
         method: 'POST',
         body: JSON.stringify(input),

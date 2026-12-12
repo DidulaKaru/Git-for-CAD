@@ -399,6 +399,258 @@ export interface MeshDiffUrlsResponse {
   target: MeshDiffSlotDescriptor;
 }
 
+// --- Sprint 4: Zero-Install Local Sync & SolidWorks Noise Filtering Contracts ---
+
+export type SyncNoiseReason =
+  | 'SOLIDWORKS_TEMP_LOCK'
+  | 'THUMBNAIL_OR_PREVIEW_NOISE'
+  | 'BACKUP_OR_JOURNAL_NOISE';
+
+export type SyncIgnoreReason = SyncNoiseReason | 'UNSUPPORTED_EXTENSION';
+
+const THUMBNAIL_EXACT_NAMES = new Set([
+  'thumbs.db',
+  'ehthumbs.db',
+  'ehthumbs_vista.db',
+  'desktop.ini',
+  '.ds_store',
+]);
+
+const THUMBNAIL_EXTENSIONS = new Set([
+  '.png',
+  '.jpg',
+  '.jpeg',
+  '.bmp',
+  '.gif',
+  '.webp',
+  '.ico',
+]);
+
+const BACKUP_EXACT_NAMES = new Set(['swxjrnl.swj', 'swxjrnl.txt']);
+
+const BACKUP_EXTENSIONS = new Set([
+  '.bak',
+  '.tmp',
+  '.temp',
+  '.swp',
+  '.swo',
+  '.err',
+  '.log',
+  '.lck',
+]);
+
+/**
+ * Rule 4 & Task 4.2: Identifies SolidWorks temporary lock files (`~$*.sldprt`, `~$*.sldasm`),
+ * OS/SolidWorks thumbnail caches (`Thumbs.db`, `.png`/`.bmp` preview sidecars), and CAD
+ * recovery/journal noise so local folder watchers and sync pipelines actively ignore them.
+ */
+export function classifySyncNoiseFile(filename: string): SyncNoiseReason | null {
+  const base = (filename.split(/[\\/]/).pop() ?? filename).trim();
+  if (!base) return 'BACKUP_OR_JOURNAL_NOISE';
+
+  if (isSolidWorksTempFile(base) || base.endsWith('~')) {
+    return 'SOLIDWORKS_TEMP_LOCK';
+  }
+
+  const lower = base.toLowerCase();
+  const ext = getFileExtension(lower);
+
+  if (ext === '.swp' || ext === '.swo') {
+    return 'SOLIDWORKS_TEMP_LOCK';
+  }
+
+  if (
+    THUMBNAIL_EXACT_NAMES.has(lower) ||
+    lower.startsWith('._') ||
+    THUMBNAIL_EXTENSIONS.has(ext)
+  ) {
+    return 'THUMBNAIL_OR_PREVIEW_NOISE';
+  }
+
+  if (BACKUP_EXACT_NAMES.has(lower) || BACKUP_EXTENSIONS.has(ext)) {
+    return 'BACKUP_OR_JOURNAL_NOISE';
+  }
+
+  return null;
+}
+
+export type ClassifiedLocalEntry =
+  | {
+      kind: 'ignored';
+      filename: string;
+      reason: SyncIgnoreReason;
+    }
+  | {
+      kind: 'part-slot';
+      filename: string;
+      partSlug: string;
+      slot: FileSlot;
+      isAssembly: boolean;
+      defaultRequiresMesh: boolean;
+    };
+
+/**
+ * Classifies a local directory filename into either an actively ignored noise/unsupported entry
+ * or a canonical `1:1` CAD/Mesh part slot (auto-marking `.sldasm` as `defaultRequiresMesh = false`).
+ */
+export function classifyLocalDirectoryEntry(filename: string): ClassifiedLocalEntry {
+  const base = (filename.split(/[\\/]/).pop() ?? filename).trim();
+  const noise = classifySyncNoiseFile(base);
+  if (noise) {
+    return { kind: 'ignored', filename: base, reason: noise };
+  }
+
+  const slot = classifyFileSlot(base);
+  if (!slot) {
+    return { kind: 'ignored', filename: base, reason: 'UNSUPPORTED_EXTENSION' };
+  }
+
+  const partSlug = derivePartSlug(base);
+  if (!partSlug) {
+    return { kind: 'ignored', filename: base, reason: 'UNSUPPORTED_EXTENSION' };
+  }
+
+  const isAssembly = slot === 'cad' && isSolidWorksAssembly(base);
+  return {
+    kind: 'part-slot',
+    filename: base,
+    partSlug,
+    slot,
+    isAssembly,
+    defaultRequiresMesh: !isAssembly,
+  };
+}
+
+export const SyncManifestQuerySchema = z.object({
+  snapshotId: z.string().optional(),
+});
+
+export const SyncPresignPullRequestSchema = z.object({
+  snapshotId: z.string().optional(),
+  items: z
+    .array(
+      z.object({
+        partId: z.string().min(1),
+        slot: z.enum(['cad', 'mesh']),
+      }),
+    )
+    .max(400)
+    .optional(),
+});
+
+export const SyncDeltaPlanRequestSchema = z.object({
+  localFiles: z
+    .array(
+      z.object({
+        filename: z.string().trim().min(1).max(255),
+        sha256: Sha256Schema,
+        sizeBytes: z.number().int().nonnegative().max(2 * 1024 * 1024 * 1024),
+      }),
+    )
+    .max(500),
+});
+
+export type SyncPresignPullRequest = z.infer<typeof SyncPresignPullRequestSchema>;
+export type SyncDeltaPlanRequest = z.infer<typeof SyncDeltaPlanRequestSchema>;
+
+export interface SyncRemoteSlotEntry {
+  partId: string;
+  partSlug: string;
+  slot: FileSlot;
+  filename: string;
+  sha256: string;
+  sizeBytes: number | null;
+  slotVersion: number | null;
+  requiresMesh: boolean;
+  isAssembly: boolean;
+  lockedById: string | null;
+  lockedByName: string | null;
+}
+
+export interface SyncManifestResponse {
+  projectId: string;
+  projectSlug: string;
+  snapshotId: string | null;
+  versionNumber: number;
+  entries: SyncRemoteSlotEntry[];
+}
+
+export interface SyncPresignedPullFile {
+  partId: string;
+  partSlug: string;
+  slot: FileSlot;
+  filename: string;
+  sha256: string;
+  sizeBytes: number | null;
+  slotVersion: number | null;
+  downloadUrl: string;
+}
+
+export interface SyncPresignPullResponse {
+  projectId: string;
+  projectSlug: string;
+  snapshotId: string;
+  versionNumber: number;
+  files: SyncPresignedPullFile[];
+}
+
+export interface SyncPushSlotDelta {
+  filename: string;
+  sha256: string;
+  sizeBytes: number;
+  changed: boolean;
+}
+
+export interface SyncPushCandidatePart {
+  partSlug: string;
+  existingPartId: string | null;
+  isNewPart: boolean;
+  requiresMesh: boolean;
+  isAssembly: boolean;
+  cad: SyncPushSlotDelta | null;
+  mesh: SyncPushSlotDelta | null;
+  lockedByOther: {
+    lockedById: string;
+    lockedByName: string;
+  } | null;
+}
+
+export interface SyncPullCandidateSlot {
+  partId: string;
+  partSlug: string;
+  slot: FileSlot;
+  filename: string;
+  remoteSha256: string;
+  localSha256: string | null;
+  sizeBytes: number | null;
+  slotVersion: number | null;
+  reason: 'MISSING_LOCALLY' | 'REMOTE_DIFFERS';
+}
+
+export interface SyncCardinalityConflict {
+  partSlug: string;
+  slot: FileSlot;
+  filenames: string[];
+}
+
+export interface SyncIgnoredFileEntry {
+  filename: string;
+  reason: SyncIgnoreReason;
+}
+
+export interface SyncDeltaPlanResponse {
+  projectId: string;
+  projectSlug: string;
+  headSnapshotId: string | null;
+  headVersionNumber: number;
+  toPush: SyncPushCandidatePart[];
+  toPull: SyncPullCandidateSlot[];
+  inSyncCount: number;
+  ignoredFiles: SyncIgnoredFileEntry[];
+  cardinalityConflicts: SyncCardinalityConflict[];
+  hasLockConflicts: boolean;
+}
+
 // --- RPC Payload Schemas ---
 
 export const CreateProjectSchema = z.object({

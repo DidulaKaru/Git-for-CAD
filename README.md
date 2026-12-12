@@ -29,13 +29,14 @@ Engineered for zero-maintenance, near-zero-cost single-Worker deployment:
 * **Database & Ledger:** Cloudflare D1 (SQLite) with Drizzle ORM, D1 Session Bookmarks (`x-d1-bookmark`), optimistic compare-and-swap locking (`meta.changes === 1`), and atomic `db.batch()` commits.
 * **Blob Storage:** Cloudflare R2 via `aws4fetch` presigned `PUT`/`GET` URLs (files stream directly between browser and R2 under `blobs/<sha256>`).
 
-## Shipped Features (Sprints 1–3)
+## Shipped Features (Sprints 1–4)
 * **Content-Addressable PDM Vault:** Browser-side Web Crypto `SHA-256` hashing, R2 blob deduplication ledger, and immutable multi-part revision snapshots (`v1`, `v2`, …) with historical time-travel inspection.
 * **Non-Expiring Locks & Force-Unlock:** Optimistic CAS single- and multi-part check-outs that never auto-expire overnight, paired with explicit manual **Force-Unlock** (`expectedLockVersion` guarded).
 * **Manifest State Derivation Engine:** Evaluates every part into `SYNCED`, `CAD_AHEAD` (`MISSING_MESH` or `STALE_MESH`), `MESH_ONLY`, or `EMPTY`, automatically setting `requires_mesh = false` on `.sldasm` assemblies and allowing manual toggles for off-the-shelf reference `.step` parts.
 * **On-Demand WebGL 3D Mesh Inspector:** Persistent `<Canvas frameloop="demand">` viewer supporting `.stl` and `.3mf` meshes with `MeshBVH` bounds trees, `X × Y × Z mm` bounding-box inspection, automatic unit/scaling mismatch warnings (meters/inches vs. millimeters), wireframe/grid toggles, and explicit GPU resource disposal on part switch/unmount.
 * **Web Worker 3D Geometric Diff Engine:** Compares any two mesh revisions (`vA` vs. `vB`) in a dedicated Web Worker using `BufferGeometryUtils.mergeVertices()`, `three-mesh-bvh` (`MeshBVH`) bidirectional `closestPointToPoint` signed-distance queries, zero-copy Transferable Object `Float32Array` heatmaps (**Green** = added material, **Red** = removed/recessed material + ghosted `vA` removed volume overlay, **Grey** = unchanged within adjustable `mm` tolerance), and sub-3-second processing on 500k-triangle meshes.
 * **Verified Print Pack `.zip` Streaming:** One-click assembly download (`GET /api/projects/:id/print-pack` + `client-zip`) that includes only verified `SYNCED` and `MESH_ONLY` printable meshes (`requires_mesh === true`), automatically withholding `CAD_AHEAD` parts and excluding non-printable assemblies/reference CAD without proxying binaries through the Worker.
+* **Zero-Install Local Folder Sync (Chrome / Edge File System Access API):** Link an assembly vault directly to a local Windows CAD directory via `showDirectoryPicker()`. Live `FileSystemObserver` + metadata polling detects local `Ctrl+S` saves automatically, filters out SolidWorks `~$*` temp lock files, `Thumbs.db`/preview thumbnail noise, and no-op timestamp touches via cached `SHA-256` verification, and supports one-click **Sync Push** (uploading only modified `SHA-256` blobs and committing an atomic snapshot) and **Sync Pull** (streaming missing remote CAD/Mesh blobs directly from R2 to their exact canonical filenames on disk).
 
 ## Local Development & Verification
 
@@ -53,9 +54,10 @@ Engineered for zero-maintenance, near-zero-cost single-Worker deployment:
    ```bash
    pnpm run dev
    ```
-5. **Run tests, typechecks, and production build:**
+5. **Run unit/integration tests, Playwright E2E tests, typechecks, and production build:**
    ```bash
    pnpm test
+   pnpm run test:e2e
    pnpm run typecheck
    pnpm run build
    ```
